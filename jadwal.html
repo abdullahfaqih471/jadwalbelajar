@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Aplikasi Jadwal Belajar Harian (LocalStorage)</title>
+  <style>
+    :root{ --bg:#0b1220; --card:#0f172a; --muted:#94a3b8; --text:#e5e7eb; --accent:#22d3ee; --ok:#34d399; }
+    *{box-sizing:border-box}
+    body{font-family:Inter,system-ui,Segoe UI,Roboto,Arial;background:linear-gradient(180deg,#071025,#071427);color:var(--text);margin:0;padding:18px}
+    .container{max-width:980px;margin:0 auto}
+    header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+    h1{font-size:1.2rem;margin:0}
+    .card{background:linear-gradient(180deg,rgba(255,255,255,0.02),transparent);border:1px solid rgba(255,255,255,0.04);padding:14px;border-radius:12px;margin-top:14px}
+    form{display:flex;gap:8px;flex-wrap:wrap}
+    input,select,button,textarea{padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:transparent;color:var(--text)}
+    input[type=date]{min-width:150px}
+    input[type=time]{min-width:120px}
+    .btn{cursor:pointer}
+    .btn.primary{background:var(--accent);color:#041226;border:none;padding:8px 12px}
+    .btn.ghost{background:transparent;border:1px solid rgba(255,255,255,0.04)}
+    .day-nav{display:flex;gap:8px;align-items:center}
+    .tasks{margin-top:12px}
+    .task{display:flex;align-items:center;gap:10px;padding:10px;border-radius:10px;border:1px solid rgba(255,255,255,0.03);margin-bottom:8px}
+    .task .meta{flex:1}
+    .task .title{font-weight:700}
+    .muted{color:var(--muted);font-size:.95rem}
+    .small{font-size:.85rem}
+    .overdue{color:#ffb4b4}
+    .badge{padding:4px 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.04);font-size:.85rem}
+    footer{margin-top:18px;color:var(--muted);font-size:.9rem;text-align:center}
+    @media (max-width:640px){ form{flex-direction:column} }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>📚 Jadwal Belajar Harian</h1>
+        <div class="muted small">Simpan lokal (LocalStorage) — tanpa database</div>
+      </div>
+      <div class="day-nav">
+        <button id="prevDay" class="btn ghost">◀</button>
+        <input id="filterDate" type="date" />
+        <button id="nextDay" class="btn ghost">▶</button>
+      </div>
+    </header>
+
+    <section class="card" aria-label="Tambah tugas">
+      <form id="taskForm">
+        <input id="taskTitle" placeholder="Judul tugas / kegiatan" required />
+        <input id="taskDate" type="date" required />
+        <input id="taskTime" type="time" />
+        <select id="priority">
+          <option value="normal">Normal</option>
+          <option value="urgent">Penting</option>
+        </select>
+        <button type="submit" class="btn primary">Tambah</button>
+        <button type="button" id="exportBtn" class="btn ghost">Ekspor (JSON)</button>
+        <button type="button" id="importBtn" class="btn ghost">Impor</button>
+        <input id="importFile" type="file" accept="application/json" style="display:none" />
+      </form>
+      <div class="muted small" style="margin-top:8px">Isi tanggal untuk menampilkan tugas pada hari itu. Kamu bisa menandai selesai, edit, atau menghapus tugas.</div>
+    </section>
+
+    <section class="card tasks" id="tasksCard">
+      <h3 id="tasksTitle">Tugas untuk: —</h3>
+      <div id="tasksList"></div>
+      <div id="emptyHint" class="muted" style="margin-top:8px">Belum ada tugas untuk tanggal ini.</div>
+    </section>
+
+    <section class="card" style="margin-top:12px">
+      <div class="muted small">Ringkasan: <span id="summary"></span></div>
+    </section>
+
+    <footer>
+      Aplikasi sederhana — data hanya tersimpan di browser ini. Jika hapus cache atau pindah perangkat, data tidak ikut.
+    </footer>
+  </div>
+
+  <script>
+    // ======= Storage (LocalStorage) =======
+    const KEY = 'daily_todos_v1';
+    function load(){
+      try{ return JSON.parse(localStorage.getItem(KEY) || '[]'); }
+      catch(e){ return []; }
+    }
+    function save(data){ localStorage.setItem(KEY, JSON.stringify(data)); }
+
+    // ======= Helpers =======
+    const $ = sel => document.querySelector(sel);
+    const fmtTime = t => t ? t : '-';
+    const todayISO = (d=new Date()) => d.toISOString().slice(0,10);
+
+    // ======= App State =======
+    let todos = load();
+    let currentDate = todayISO();
+
+    // ======= Elements =======
+    const filterDate = $('#filterDate');
+    const prevDay = $('#prevDay');
+    const nextDay = $('#nextDay');
+    const taskForm = $('#taskForm');
+    const taskTitle = $('#taskTitle');
+    const taskDate = $('#taskDate');
+    const taskTime = $('#taskTime');
+    const priority = $('#priority');
+    const tasksList = $('#tasksList');
+    const tasksTitle = $('#tasksTitle');
+    const emptyHint = $('#emptyHint');
+    const summary = $('#summary');
+    const exportBtn = $('#exportBtn');
+    const importBtn = $('#importBtn');
+    const importFile = $('#importFile');
+
+    // Init UI
+    filterDate.value = currentDate;
+    taskDate.value = currentDate;
+
+    function render(){
+      // show tasks for currentDate
+      const dayTasks = todos.filter(t => t.date === currentDate).sort((a,b)=>{
+        // sort by time then priority
+        if (a.time && b.time) return a.time.localeCompare(b.time);
+        if (a.time) return -1; if (b.time) return 1;
+        return (a.priority==='urgent'?-1:1) - (b.priority==='urgent'?-1:1);
+      });
+
+      tasksList.innerHTML = '';
+      if (dayTasks.length===0){ emptyHint.style.display='block'; } else { emptyHint.style.display='none'; }
+
+      for (const t of dayTasks){
+        const el = document.createElement('div'); el.className='task';
+        const chk = document.createElement('input'); chk.type='checkbox'; chk.checked = !!t.done; chk.title='Tandai selesai';
+        chk.addEventListener('change', ()=>{ t.done = chk.checked; t.updated = Date.now(); save(todos); render(); });
+
+        const meta = document.createElement('div'); meta.className='meta';
+        const title = document.createElement('div'); title.className='title'; title.textContent = t.title;
+        const info = document.createElement('div'); info.className='muted small';
+        const dt = t.time ? `Deadline: ${t.time}` : 'Tanpa deadline';
+        const pri = t.priority === 'urgent' ? ' • Penting' : '';
+        info.textContent = dt + pri;
+
+        meta.appendChild(title); meta.appendChild(info);
+
+        const actions = document.createElement('div'); actions.style.display='flex'; actions.style.gap='8px';
+        const editBtn = document.createElement('button'); editBtn.className='btn ghost small'; editBtn.textContent='Edit';
+        const delBtn = document.createElement('button'); delBtn.className='btn ghost small'; delBtn.textContent='Hapus';
+
+        editBtn.addEventListener('click', ()=> openEdit(t));
+        delBtn.addEventListener('click', ()=>{ if(confirm('Hapus tugas ini?')){ todos = todos.filter(x=>x.id!==t.id); save(todos); render(); } });
+
+        // overdue check
+        const now = new Date();
+        let overdue = false;
+        if (t.time){
+          const due = new Date(t.date + 'T' + t.time);
+          overdue = !t.done && (due < now);
+        } else {
+          // if date before today and not done -> overdue
+          const d = new Date(t.date);
+          overdue = !t.done && (d < new Date(new Date().toISOString().slice(0,10)));
+        }
+
+        if (overdue){ const b = document.createElement('span'); b.className='badge overdue'; b.textContent='Terlambat'; actions.appendChild(b); }
+
+        actions.appendChild(editBtn); actions.appendChild(delBtn);
+
+        el.appendChild(chk); el.appendChild(meta); el.appendChild(actions);
+        tasksList.appendChild(el);
+      }
+
+      tasksTitle.textContent = `Tugas untuk: ${currentDate}`;
+
+      // summary
+      const allCount = todos.length;
+      const doneCount = todos.filter(t=>t.done).length;
+      summary.textContent = `${doneCount} selesai / ${allCount} total`;
+    }
+
+    function openEdit(task){
+      const newTitle = prompt('Edit judul:', task.title);
+      if (newTitle===null) return;
+      const newDate = prompt('Edit tanggal (YYYY-MM-DD):', task.date);
+      if (!newDate) return;
+      const newTime = prompt('Edit waktu (HH:MM) kosong jika tidak ada:', task.time||'');
+      if (newTime===null) return;
+      const newPri = confirm('Tandai penting? (OK = Penting)') ? 'urgent' : 'normal';
+      task.title = newTitle.trim();
+      task.date = newDate;
+      task.time = newTime.trim() || '';
+      task.priority = newPri;
+      task.updated = Date.now();
+      save(todos); render();
+    }
+
+    // Form submit add
+    taskForm.addEventListener('submit', e=>{
+      e.preventDefault();
+      const title = taskTitle.value.trim();
+      const date = taskDate.value;
+      const time = taskTime.value;
+      const pri = priority.value;
+      if (!title || !date) return alert('Isi judul dan tanggal.');
+      const rec = { id: Date.now() + '-' + Math.random().toString(36).slice(2,9), title, date, time, priority: pri, created: Date.now(), updated: Date.now(), done:false };
+      todos.push(rec); save(todos);
+      taskTitle.value=''; taskTime.value=''; priority.value='normal';
+      // if adding for different date, optionally switch view
+      if (date !== currentDate){ currentDate = date; filterDate.value = currentDate; }
+      render();
+    });
+
+    // Date navigation
+    prevDay.addEventListener('click', ()=>{ currentDate = shiftDate(currentDate, -1); filterDate.value = currentDate; render(); });
+    nextDay.addEventListener('click', ()=>{ currentDate = shiftDate(currentDate, 1); filterDate.value = currentDate; render(); });
+    filterDate.addEventListener('change', ()=>{ currentDate = filterDate.value; render(); });
+
+    function shiftDate(iso, delta){ const d = new Date(iso); d.setDate(d.getDate()+delta); return d.toISOString().slice(0,10); }
+
+    // Export / Import
+    exportBtn.addEventListener('click', ()=>{
+      const data = JSON.stringify(todos, null, 2);
+      const blob = new Blob([data], {type:'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href=url; a.download='jadwal-belajar.json'; a.click(); URL.revokeObjectURL(url);
+    });
+    importBtn.addEventListener('click', ()=> importFile.click());
+    importFile.addEventListener('change', e=>{
+      const f = e.target.files[0]; if(!f) return;
+      const reader = new FileReader();
+      reader.onload = ()=>{
+        try{ const data = JSON.parse(reader.result);
+          if (!Array.isArray(data)) throw new Error('Format salah');
+          // merge but avoid duplicate ids
+          const existingIds = new Set(todos.map(x=>x.id));
+          for (const it of data){ if (!existingIds.has(it.id)) todos.push(it); }
+          save(todos); render(); alert('Impor selesai');
+        } catch(err){ alert('Gagal impor: ' + err.message); }
+      };
+      reader.readAsText(f);
+    });
+
+    // Utilities
+    function ensureDate(val){ return val ? val : todayISO(); }
+
+    // First render
+    render();
+  </script>
+</body>
+</html>
